@@ -12790,15 +12790,6 @@ function factory(require2) {
     return h("span", { className: "kx-spinner", "aria-hidden": true });
   }
   __name(Spinner, "Spinner");
-  function Field(props) {
-    return h(
-      "label",
-      { className: "kx-field" },
-      h("span", { className: "kx-field-label" }, props.label),
-      props.children
-    );
-  }
-  __name(Field, "Field");
   function KafkaIcon(props) {
     const size = props.size ?? 16;
     return h(
@@ -13039,7 +13030,7 @@ function factory(require2) {
     );
   }
   __name(VirtualRows, "VirtualRows");
-  function DataTable({ columns, rows, rowKey, empty: empty3, label, t: t2, onActivate, selected, rowHeight = 28 }) {
+  function DataTable({ columns, rows, rowKey, empty: empty3, label, onActivate, selected, rowHeight = 28 }) {
     const artColumns = useMemo(() => columns.map((col) => ({
       code: col.key,
       name: col.name,

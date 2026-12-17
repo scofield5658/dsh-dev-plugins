@@ -305,23 +305,29 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  async function readTopicOffsets(admin, topic) {
+    try {
+      return await admin.fetchTopicOffsets(topic)
+    } catch (err) {
+      throw new HttpError(502, `offsets unavailable for ${topic}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  function partitionRow(row) {
+    return {
+      partition: row.partition,
+      low: row.low,
+      high: row.high,
+      size: (BigInt(row.high) - BigInt(row.low)).toString(),
+    }
+  }
+
   async function partitionSnapshot(admin, topics) {
     const snapshot = []
     for (const topic of topics) {
-      let offsets
-      try {
-        offsets = await admin.fetchTopicOffsets(topic)
-      } catch (err) {
-        throw new HttpError(502, `offsets unavailable for ${topic}: ${err instanceof Error ? err.message : String(err)}`)
-      }
+      const offsets = await readTopicOffsets(admin, topic)
       for (const row of offsets) {
-        snapshot.push({
-          topic,
-          partition: row.partition,
-          low: row.low,
-          high: row.high,
-          size: (BigInt(row.high) - BigInt(row.low)).toString(),
-        })
+        snapshot.push({ topic, ...partitionRow(row) })
       }
     }
     return snapshot
@@ -450,20 +456,10 @@ export function apply(ctx, config = {}) {
   async function topicOffsets(conn, topic) {
     if (typeof topic !== 'string' || topic === '') throw new HttpError(400, 'topic is required')
     const admin = await ensureAdmin(conn)
-    let rows
-    try {
-      rows = await admin.fetchTopicOffsets(topic)
-    } catch (err) {
-      throw new HttpError(502, `offsets unavailable for ${topic}: ${err instanceof Error ? err.message : String(err)}`)
-    }
+    const rows = await readTopicOffsets(admin, topic)
     return {
       topic,
-      partitions: rows.map(row => ({
-        partition: row.partition,
-        low: row.low,
-        high: row.high,
-        size: (BigInt(row.high) - BigInt(row.low)).toString(),
-      })),
+      partitions: rows.map(partitionRow),
     }
   }
 
@@ -849,12 +845,7 @@ export function apply(ctx, config = {}) {
           const topic = String(args?.topic ?? '')
           const count = Math.min(Math.max(Number(args?.count) || 20, 1), 100)
           const admin = await ensureAdmin(conn)
-          let offsets
-          try {
-            offsets = await admin.fetchTopicOffsets(topic)
-          } catch (err) {
-            throw new HttpError(502, `offsets unavailable for ${topic}: ${err instanceof Error ? err.message : String(err)}`)
-          }
+          const offsets = await readTopicOffsets(admin, topic)
           const parts = args?.partition === undefined ? offsets : offsets.filter(one => one.partition === Number(args.partition))
           const results = await mapPool(parts, 4, async part => {
             const messages = await backfill(conn, {

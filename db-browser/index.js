@@ -104,8 +104,7 @@ const REDIS_READONLY = new Set([
   'XLEN', 'XRANGE', 'XREVRANGE', 'XINFO', 'OBJECT', 'COMMAND', 'LOLWUT',
 ])
 
-import { existsSync, readFileSync } from 'node:fs'
-import { promises as fsp } from 'node:fs'
+import { existsSync, promises as fsp, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import Schema from '@deepseek-ai/schemastery'
@@ -302,6 +301,14 @@ function groupIndexes(rows) {
     idx.columns.push(row.column)
   }
   return [...byName.values()]
+}
+
+function columnNames(rows) {
+  return rows.map((row) => row[0]).filter((name) => typeof name === 'string')
+}
+
+function tableNames(rows) {
+  return rows.map((row) => ({ name: row[0], kind: row[1] === 'VIEW' ? 'view' : 'table' }))
 }
 
 class DbCore {
@@ -756,15 +763,19 @@ class DbCore {
     return { id, status: 'stopped' }
   }
 
-  async mysqlQuery(c, sql, maxRows, offset = 0) {
+  prepareQuery(c, dialect, sql, maxRows, offset = 0) {
     assertReadOnlySql(sql, this.writesAllowed(c))
     const cap = Math.min(Math.max(1, maxRows ?? this.maxRows), 1000)
     const off = Math.max(0, Math.floor(offset) || 0)
     const kind = statementKind(sql)
     const pageable = kind === 'query'
-    // Page SELECT/WITH only. EXPLAIN, SHOW, and DESC must keep their own rows.
     const head = pageable && SELECT_HEAD.test(sql)
-    const effective = head ? paginateSelect(sql, 'mysql', off, cap) : sql
+    return { cap, off, kind, pageable, head, effective: head ? paginateSelect(sql, dialect, off, cap) : sql }
+  }
+
+  async mysqlQuery(c, sql, maxRows, offset = 0) {
+    // Page SELECT/WITH only. EXPLAIN, SHOW, and DESC must keep their own rows.
+    const { cap, off, kind, pageable, head, effective } = this.prepareQuery(c, 'mysql', sql, maxRows, offset)
     return this.runOn(c, async (h) => {
       const conn = h.client()
       const started = Date.now()
@@ -794,7 +805,7 @@ class DbCore {
 
   async mysqlDatabases(c) {
     const r = await this.mysqlQueryRows(c, 'SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME LIMIT 2000')
-    return r.rows.map((row) => row[0]).filter((name) => typeof name === 'string')
+    return columnNames(r.rows)
   }
 
   async mysqlTables(c, database) {
@@ -802,7 +813,7 @@ class DbCore {
     if (!db) fail('bad-request', 'database is required for a MySQL connection without a default database')
     const r = await this.mysqlQueryRows(c,
       `SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA='${quoted(db)}' ORDER BY TABLE_NAME LIMIT 5000`)
-    return r.rows.map((row) => ({ name: row[0], kind: row[1] === 'VIEW' ? 'view' : 'table' }))
+    return tableNames(r.rows)
   }
 
   async mysqlColumns(c, database, table) {
@@ -849,12 +860,7 @@ class DbCore {
   }
 
   async pgQuery(c, sql, maxRows, offset = 0) {
-    assertReadOnlySql(sql, this.writesAllowed(c))
-    const cap = Math.min(Math.max(1, maxRows ?? this.maxRows), 1000)
-    const off = Math.max(0, Math.floor(offset) || 0)
-    const kind = statementKind(sql)
-    const pageable = kind === 'query'
-    const effective = pageable && SELECT_HEAD.test(sql) ? paginateSelect(sql, 'postgres', off, cap) : sql
+    const { cap, off, kind, pageable, effective } = this.prepareQuery(c, 'postgres', sql, maxRows, offset)
     return this.runOn(c, async (h) => {
       const started = Date.now()
       const run = h.client().query({ text: effective, rowMode: 'array' })
@@ -880,14 +886,14 @@ class DbCore {
   async pgSchemas(c) {
     const r = await this.pgQueryRows(c,
       `SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY nspname LIMIT 2000`)
-    return r.rows.map((row) => row[0]).filter((name) => typeof name === 'string')
+    return columnNames(r.rows)
   }
 
   async pgTables(c, schema) {
     if (!schema) fail('bad-request', 'schema is required')
     const r = await this.pgQueryRows(c,
       `SELECT table_name, table_type FROM information_schema.tables WHERE table_schema='${quoted(schema)}' ORDER BY table_name LIMIT 5000`)
-    return r.rows.map((row) => ({ name: row[0], kind: row[1] === 'VIEW' ? 'view' : 'table' }))
+    return tableNames(r.rows)
   }
 
   async pgColumns(c, schema, table) {
@@ -943,6 +949,16 @@ class DbCore {
     }
   }
 
+  assertCanCallRoutine(c) {
+    if (!this.writesAllowed(c)) fail('readonly', 'Executing a routine can modify data. Set allowWrites: true on this connection or in the plugin configuration to enable it.')
+  }
+
+  routineArgs(args) {
+    const argv = Array.isArray(args) ? args.map(String) : []
+    if (argv.length > 32) fail('bad-request', 'too many routine arguments')
+    return argv
+  }
+
   async mysqlRoutines(c, database) {
     const db = database ?? c.database
     if (!db) fail('bad-request', 'database is required for a MySQL connection without a default database')
@@ -965,9 +981,8 @@ class DbCore {
   async mysqlCallRoutine(c, database, name, args) {
     const db = database ?? c.database
     if (!db || !name) fail('bad-request', 'database and object are required')
-    if (!this.writesAllowed(c)) fail('readonly', 'Executing a routine can modify data. Set allowWrites: true on this connection or in the plugin configuration to enable it.')
-    const argv = Array.isArray(args) ? args.map(String) : []
-    if (argv.length > 32) fail('bad-request', 'too many routine arguments')
+    this.assertCanCallRoutine(c)
+    const argv = this.routineArgs(args)
     return this.runOn(c, async (h) => {
       const started = Date.now()
       const placeholders = argv.map(() => '?').join(', ')
@@ -1008,14 +1023,13 @@ class DbCore {
 
   async pgCallRoutine(c, schema, name, args) {
     if (!schema || !name) fail('bad-request', 'schema and object are required')
-    if (!this.writesAllowed(c)) fail('readonly', 'Executing a routine can modify data. Set allowWrites: true on this connection or in the plugin configuration to enable it.')
+    this.assertCanCallRoutine(c)
     const kind = await this.pgQueryRows(c,
       `SELECT p.prokind FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = '${quoted(schema)}' AND p.proname = '${quoted(name)}' AND p.prokind IN ('p', 'f') LIMIT 1`)
     if (kind.rows.length === 0) fail('not-found', `No routine named ${name} in ${schema}`)
     if (kind.rows[0][0] !== 'p') fail('bad-request', `${name} is a function; only procedures can be executed (use a SELECT in the query pane for functions)`)
-    const argv = Array.isArray(args) ? args.map(String) : []
-    if (argv.length > 32) fail('bad-request', 'too many routine arguments')
+    const argv = this.routineArgs(args)
     const placeholders = argv.map((_, i) => `$${i + 1}`).join(', ')
     return this.runOn(c, async (h) => {
       const started = Date.now()
@@ -1068,19 +1082,14 @@ class DbCore {
   }
 
   async oracleQuery(c, sql, maxRows, offset = 0) {
-    assertReadOnlySql(sql, this.writesAllowed(c))
-    const kind = statementKind(sql)
-    const pageable = kind === 'query'
-    const cap = Math.min(Math.max(1, maxRows ?? this.maxRows), 1000)
-    const off = Math.max(0, Math.floor(offset) || 0)
-    const effective = pageable && SELECT_HEAD.test(sql) ? paginateSelect(sql, 'oracle', off, cap) : sql
+    const { cap, kind, pageable, effective } = this.prepareQuery(c, 'oracle', sql, maxRows, offset)
     const result = await this.oracleExecute(c, effective, cap)
     return { ...result, statementKind: kind, pageable }
   }
 
   async oracleSchemas(c) {
     const r = await this.oracleExecute(c, 'SELECT DISTINCT OWNER FROM ALL_OBJECTS ORDER BY OWNER', 2000)
-    return r.rows.map((row) => row[0]).filter((name) => typeof name === 'string')
+    return columnNames(r.rows)
   }
 
   async oracleTables(c, schema) {
@@ -1140,14 +1149,13 @@ class DbCore {
 
   async oracleCallRoutine(c, schema, name, args) {
     if (!schema || !name) fail('bad-request', 'schema and object are required')
-    if (!this.writesAllowed(c)) fail('readonly', 'Executing a routine can modify data. Set allowWrites: true on this connection or in the plugin configuration to enable it.')
+    this.assertCanCallRoutine(c)
     const type = await this.oracleExecute(c,
       `SELECT OBJECT_TYPE FROM ALL_OBJECTS WHERE OWNER='${quoted(schema)}' AND OBJECT_NAME='${quoted(name)}' AND OBJECT_TYPE IN ('PROCEDURE','FUNCTION','PACKAGE')`,
       1)
     if (type.rows.length === 0) fail('not-found', `No routine named ${name} in ${schema}`)
     if (type.rows[0][0] !== 'PROCEDURE') fail('bad-request', `${name} is a ${String(type.rows[0][0]).toLowerCase()}; only standalone procedures can be executed here`)
-    const argv = Array.isArray(args) ? args.map(String) : []
-    if (argv.length > 32) fail('bad-request', 'too many routine arguments')
+    const argv = this.routineArgs(args)
     const placeholders = argv.map((_, i) => `:${i + 1}`).join(', ')
     return this.runOn(c, (h) => h.run(async (conn) => {
       const started = Date.now()
@@ -1220,7 +1228,6 @@ class DbCore {
         return { ...base, exists: true, value: `(type ${type} is not previewable)` }
       }
       return { ...base, exists: true, length, value, ...(valueBase64 === undefined ? {} : { valueBase64 }), nextCursor, truncated: nextCursor !== null }
-      return { ...base, exists: true, value: `(type ${type} is not previewable)` }
     })
   }
 

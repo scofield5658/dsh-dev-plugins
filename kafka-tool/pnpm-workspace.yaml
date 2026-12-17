@@ -1,3 +1,5 @@
+# pnpm 11 would otherwise re-run dependency verification before every script.
+verifyDepsBeforeRun: false
 peerDependencyRules:
   allowedVersions:
     '@guozhi5658/srp-table>react': '19'

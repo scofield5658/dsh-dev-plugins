@@ -348,12 +348,6 @@ export function factory(require) {
       return h('span', { className: 'kx-spinner', 'aria-hidden': true })
     }
 
-    function Field(props) {
-      return h('label', { className: 'kx-field' },
-        h('span', { className: 'kx-field-label' }, props.label),
-        props.children)
-    }
-
     function KafkaIcon(props) {
       const size = props.size ?? 16
       return h('svg', {
@@ -536,7 +530,7 @@ export function factory(require) {
      * columns: [{ key, name, width, align, className, value(row), title(row) }]; a filler column takes the spare width.
      * onActivate(row) makes rows focusable and opens them with a click, Enter or Space; selected(row) highlights a row.
      */
-    function DataTable({ columns, rows, rowKey, empty, label, t, onActivate, selected, rowHeight = 28 }) {
+    function DataTable({ columns, rows, rowKey, empty, label, onActivate, selected, rowHeight = 28 }) {
       const artColumns = useMemo(() => columns.map(col => ({
         code: col.key,
         name: col.name,
@@ -738,7 +732,6 @@ export function factory(require) {
           })).catch(() => {}))
           .finally(() => { if (alive) setConfigReady(true) })
         return () => { alive = false }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [])
 
       useEffect(() => {
@@ -1140,7 +1133,6 @@ export function factory(require) {
           return
         }
         setResuming(false)
-        // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [])
 
       const topicNames = useMemo(() => {
