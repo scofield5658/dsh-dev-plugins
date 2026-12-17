@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'squad-dashboard'
     const NS = 'squadDashboard'
     const STYLE_ID = 'squad-dashboard-style'
+    const JSON_HEADERS = { 'content-type': 'application/json' }
 
     const en = {
       panel: 'ECC',
@@ -168,13 +169,6 @@ window.__ModuleLoader__.load({
       'config.remote.hint': '仅用于远端看板监控，与上面的本地小队配置无关。',
       'config.labelWidth': '标签宽度',
       'config.labelWidthHint': '拖动调整标签列宽度，双击恢复默认',
-    }
-
-    async function fetchSnapshot(source = 'local') {
-      const res = await fetch(`/api/squad-dashboard/snapshot${source === 'remote' ? '?source=remote' : ''}`)
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : `HTTP ${res.status}`)
-      return data
     }
 
     async function apiJson(path, init) {
@@ -712,12 +706,20 @@ window.__ModuleLoader__.load({
         })
       }
 
+      const remotePayload = () => ({
+        url: remoteDraft.url,
+        token: remoteDraft.token || undefined,
+        workspaceId: remoteDraft.workspaceId,
+        pollMs: remoteDraft.pollMs,
+        taskLimit: remoteDraft.taskLimit,
+      })
+
       /** Pull the workspace list from the remote so the picker shows names. */
       const loadWorkspaces = async (input) => {
         try {
           const result = await apiJson('/remote/workspaces', {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: JSON_HEADERS,
             body: JSON.stringify({ url: input?.url ?? '', token: input?.token || undefined }),
           })
           setWorkspaces(result.workspaces ?? [])
@@ -734,14 +736,8 @@ window.__ModuleLoader__.load({
         try {
           await apiJson('/remote/config', {
             method: 'PUT',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              url: remoteDraft.url,
-              token: remoteDraft.token || undefined,
-              workspaceId: remoteDraft.workspaceId,
-              pollMs: remoteDraft.pollMs,
-              taskLimit: remoteDraft.taskLimit,
-            }),
+            headers: JSON_HEADERS,
+            body: JSON.stringify(remotePayload()),
           })
           const result = await apiJson('/remote/test')
           setRemoteStatus('ok')
@@ -758,14 +754,8 @@ window.__ModuleLoader__.load({
         try {
           const result = await apiJson('/remote/config', {
             method: 'PUT',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              url: remoteDraft.url,
-              token: remoteDraft.token || undefined,
-              workspaceId: remoteDraft.workspaceId,
-              pollMs: remoteDraft.pollMs,
-              taskLimit: remoteDraft.taskLimit,
-            }),
+            headers: JSON_HEADERS,
+            body: JSON.stringify(remotePayload()),
           })
           setRemoteDraft((prev) => ({ ...prev, token: '', hasToken: Boolean(result.config?.token) }))
           setSavedRemote(serializeRemote({
@@ -790,7 +780,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await apiJson('/config', {
             method: 'PUT',
-            headers: { 'content-type': 'application/json' },
+            headers: JSON_HEADERS,
             body: JSON.stringify(draft),
           })
           const saved = result.config ?? draft
@@ -828,6 +818,7 @@ window.__ModuleLoader__.load({
         options.map((option) => h('option', { key: option.value, value: option.value }, option.label)),
       )
       const kinds = Object.entries(draft.members ?? {})
+      const setRemoteField = (field) => (event) => setRemoteDraft((prev) => ({ ...prev, [field]: event.target.value }))
 
       // Each labelled row carries its own grip inside the label/control gap, so no handle crosses other content.
       const labelGrip = () => h('span', {
@@ -907,7 +898,7 @@ window.__ModuleLoader__.load({
                   type: 'text',
                   placeholder: t('config.remote.url.placeholder'),
                   value: remoteDraft.url,
-                  onChange: (event) => setRemoteDraft({ ...remoteDraft, url: event.target.value }),
+                  onChange: setRemoteField('url'),
                 }),
                 labelGrip(),
               ),
@@ -920,7 +911,7 @@ window.__ModuleLoader__.load({
                   autoComplete: 'off',
                   placeholder: remoteDraft.hasToken ? '••••••••' : '',
                   value: remoteDraft.token,
-                  onChange: (event) => setRemoteDraft({ ...remoteDraft, token: event.target.value }),
+                  onChange: setRemoteField('token'),
                 }),
                 labelGrip(),
               ),
@@ -930,7 +921,7 @@ window.__ModuleLoader__.load({
                   id: 'sd-remote-ws',
                   className: 'sd-select',
                   value: remoteDraft.workspaceId,
-                  onChange: (event) => setRemoteDraft({ ...remoteDraft, workspaceId: event.target.value }),
+                  onChange: setRemoteField('workspaceId'),
                 },
                   h('option', { value: '' }, t('config.remote.all')),
                   workspaces.length === 0 && remoteDraft.workspaceId
@@ -977,7 +968,7 @@ window.__ModuleLoader__.load({
         requestRef.current = requestId
         if (!silent) setLoadingSources((prev) => ({ ...prev, [target]: true }))
         try {
-          const data = await fetchSnapshot(target)
+          const data = await apiJson(`/snapshot${target === 'remote' ? '?source=remote' : ''}`)
           if (requestId !== requestRef.current) return
           setSnapshots((prev) => ({ ...prev, [target]: data }))
           setErrors((prev) => ({ ...prev, [target]: null }))

@@ -104,8 +104,7 @@ async function readModel(ctx, sessionId) {
   const agents = optional(ctx, 'agents')
   const agent = agents && await read(() => agents.get(sessionId))
   if (!agent) return null
-  const sessions = optional(ctx, 'sessions')
-  const session = (sessions && await read(() => sessions.get(sessionId))) ?? agent.session ?? agent
+  const session = (await liveSession(ctx, sessionId, agent)) ?? agent
   const snap = await read(() => {
     if (typeof projections.getProjections === 'function') return projections.getProjections(session)
     if (typeof projections.snapshot === 'function') return projections.snapshot(session)
@@ -120,6 +119,11 @@ async function read(fn) {
   try { return await fn() } catch { return null }
 }
 
+async function liveSession(ctx, sessionId, agent) {
+  const sessions = optional(ctx, 'sessions')
+  return (sessions && await read(() => sessions.get(sessionId))) ?? agent?.session
+}
+
 async function buildSquadView(ctx, config, workspace, sessionId, savedConfig, presetIds) {
   const agents = optional(ctx, 'agents')
   const agent = agents && await read(() => agents.get(sessionId))
@@ -129,8 +133,7 @@ async function buildSquadView(ctx, config, workspace, sessionId, savedConfig, pr
   const titles = optional(ctx, 'sessionTitle')
   const teams = optional(ctx, 'agentTeams')
   const subagents = optional(ctx, 'subagents')
-  const sessions = optional(ctx, 'sessions')
-  const session = (sessions && await read(() => sessions.get(sessionId))) ?? agent.session
+  const session = await liveSession(ctx, sessionId, agent)
 
   const [presetId, titleSnapshot, teamEnabled, descendants] = await Promise.all([
     presets ? read(() => presets.presetForSession(session)) : null,
@@ -207,10 +210,14 @@ function remoteConfigPath(config) {
   return path.join(pluginDataDir(), 'squad-remote.json')
 }
 
+function defaultRemoteConfig() {
+  return { url: '', token: '', workspaceId: '', pollMs: 30000, taskLimit: 5 }
+}
+
 async function loadRemoteConfig(config) {
   const file = remoteConfigPath(config)
   const raw = await read(() => fsp.readFile(file, 'utf8'))
-  if (!raw) return { path: file, config: { url: '', token: '', workspaceId: '', pollMs: 30000, taskLimit: 5 } }
+  if (!raw) return { path: file, config: defaultRemoteConfig() }
   try {
     const parsed = JSON.parse(raw)
     return {
@@ -224,7 +231,7 @@ async function loadRemoteConfig(config) {
       },
     }
   } catch {
-    return { path: file, config: { url: '', token: '', workspaceId: '', pollMs: 30000, taskLimit: 5 }, error: 'remote config is not valid JSON' }
+    return { path: file, config: defaultRemoteConfig(), error: 'remote config is not valid JSON' }
   }
 }
 
@@ -260,6 +267,18 @@ async function multicaGet(cfg, apiPath) {
     throw new Error(message)
   }
   return data
+}
+
+function workspaceChoices(workspaces) {
+  return (Array.isArray(workspaces) ? workspaces : []).map((workspace) => ({
+    id: workspace.id,
+    name: workspace.name || workspace.slug || workspace.id,
+    slug: workspace.slug || '',
+  }))
+}
+
+async function listRemoteWorkspaces(remote) {
+  return workspaceChoices(await multicaGet(remote, '/api/workspaces'))
 }
 
 function multicaWorkspaceQuery(workspaceId) {
@@ -647,9 +666,10 @@ function registerHttp(ctx, service, resolvedConfig) {
     auth: 'required',
     handler: async (req, res) => {
       try {
-        const pathname = new URL(String(req.url), 'http://localhost').pathname
+        const url = new URL(String(req.url), 'http://localhost')
+        const pathname = url.pathname
         if (req.method === 'GET' && (pathname === ROUTE_PREFIX || pathname === `${ROUTE_PREFIX}/snapshot`)) {
-          const source = new URL(String(req.url), 'http://localhost').searchParams.get('source')
+          const source = url.searchParams.get('source')
           sendJson(res, 200, await service.snapshot(source))
           return
         }
@@ -726,20 +746,11 @@ export function apply(ctx, config) {
         url: typeof input?.url === 'string' && input.url.trim() ? input.url.trim().replace(/\/+$/, '') : stored.url,
         token: typeof input?.token === 'string' && input.token.trim() ? input.token.trim() : stored.token,
       }
-      const workspaces = await multicaGet(draft, '/api/workspaces')
-      return {
-        ok: true,
-        workspaces: (Array.isArray(workspaces) ? workspaces : []).map((w) => ({
-          id: w.id,
-          name: w.name || w.slug || w.id,
-          slug: w.slug || '',
-        })),
-      }
+      return { ok: true, workspaces: await listRemoteWorkspaces(draft) }
     },
     remoteTest: async () => {
       const { config: remote } = await loadRemoteConfig(resolved)
-      const workspaces = await multicaGet(remote, '/api/workspaces')
-      return { ok: true, workspaces: Array.isArray(workspaces) ? workspaces.map((w) => ({ id: w.id, name: w.name || w.slug || w.id })) : [] }
+      return { ok: true, workspaces: await listRemoteWorkspaces(remote) }
     },
   }
 

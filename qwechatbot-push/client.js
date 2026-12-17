@@ -126,18 +126,22 @@ dialog.qwp-modal:modal{overscroll-behavior:contain}
 .qwp-textarea{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;min-height:110px}
 `
 
-    async function call(op, payload) {
-      const res = await fetch(ROUTE + op, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload ?? {}),
-      })
+    async function request(path, init) {
+      const res = await fetch(ROUTE + path, init)
       let data
       try { data = await res.json() } catch { data = null }
       if (!res.ok || !data || data.ok !== true) {
         throw new Error(data?.error?.message || `HTTP ${res.status}`)
       }
       return data.value
+    }
+
+    function call(op, payload) {
+      return request(op, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload ?? {}),
+      })
     }
 
     function PanelIcon() {
@@ -153,6 +157,14 @@ dialog.qwp-modal:modal{overscroll-behavior:contain}
         h('span', { className: 'qwp-error-title' }, t('error.title') + ': '),
         h('span', null, String(error)),
         onClose ? h('button', { className: 'qwp-link', onClick: onClose }, t('close')) : null,
+      )
+    }
+
+    function field(t, labelKey, node, hintKey) {
+      return h('label', { className: 'qwp-field' },
+        h('span', { className: 'qwp-field-label' }, t(labelKey)),
+        node,
+        hintKey ? h('span', { className: 'qwp-field-hint' }, t(hintKey)) : null,
       )
     }
 
@@ -213,18 +225,13 @@ dialog.qwp-modal:modal{overscroll-behavior:contain}
           setBusy(null)
         }
       }
-      const field = (labelKey, node, hintKey) => h('label', { className: 'qwp-field' },
-        h('span', { className: 'qwp-field-label' }, t(labelKey)),
-        node,
-        hintKey ? h('span', { className: 'qwp-field-hint' }, t(hintKey)) : null,
-      )
       const input = (value, onChange, opts) => h('input', { className: 'qwp-input', value: value ?? '', onChange: (e) => onChange(e.target.value), ...opts })
       return h('dialog', { className: 'qwp-modal', ref: dialogRef, closedby: 'any', 'aria-labelledby': 'qwp-form-title' },
         h('div', { className: 'qwp-modal-title', id: 'qwp-form-title' }, isEdit ? t('form.titleEdit') : t('form.titleNew')),
         h('div', { className: 'qwp-modal-body' },
-          field('form.id', input(draft.id, set('id'), { disabled: isEdit, placeholder: 'my-bot', autoFocus: !isEdit }), 'form.idHint'),
-          field('form.purpose', input(draft.purpose, set('purpose'), { placeholder: t('form.purposePlaceholder') }), 'form.purposeHint'),
-          field('form.key', input(draft.key, set('key'), { placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', autoComplete: 'off' }), 'form.keyHint'),
+          field(t, 'form.id', input(draft.id, set('id'), { disabled: isEdit, placeholder: 'my-bot', autoFocus: !isEdit }), 'form.idHint'),
+          field(t, 'form.purpose', input(draft.purpose, set('purpose'), { placeholder: t('form.purposePlaceholder') }), 'form.purposeHint'),
+          field(t, 'form.key', input(draft.key, set('key'), { placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', autoComplete: 'off' }), 'form.keyHint'),
           outcome ? h('div', { className: outcome.ok ? 'qwp-ok' : 'qwp-error' }, outcome.text) : null,
         ),
         h('div', { className: 'qwp-modal-foot' },
@@ -255,24 +262,19 @@ dialog.qwp-modal:modal{overscroll-behavior:contain}
           setBusy(false)
         }
       }
-      const field = (labelKey, node, hintKey) => h('label', { className: 'qwp-field' },
-        h('span', { className: 'qwp-field-label' }, t(labelKey)),
-        node,
-        hintKey ? h('span', { className: 'qwp-field-hint' }, t(hintKey)) : null,
-      )
       return h('dialog', { className: 'qwp-modal', ref: dialogRef, closedby: 'any', 'aria-labelledby': 'qwp-test-title' },
         h('div', { className: 'qwp-modal-title', id: 'qwp-test-title' }, `${t('test.title')} — ${channel.id}`),
         h('div', { className: 'qwp-modal-body' },
-          field('test.msgtype', h('select', { className: 'qwp-input', value: msgtype, onChange: (e) => setMsgtype(e.target.value) },
+          field(t, 'test.msgtype', h('select', { className: 'qwp-input', value: msgtype, onChange: (e) => setMsgtype(e.target.value) },
             h('option', { value: 'text' }, t('test.text')),
             h('option', { value: 'markdown' }, t('test.markdown')))),
-          field('test.content', h('textarea', {
+          field(t, 'test.content', h('textarea', {
             className: 'qwp-input qwp-textarea', value: content,
             placeholder: t('test.contentPlaceholder'),
             onChange: (e) => setContent(e.target.value),
           })),
           msgtype === 'text'
-            ? field('test.mentionHint', h('input', { className: 'qwp-input', value: mentioned, onChange: (e) => setMentioned(e.target.value) }), null)
+            ? field(t, 'test.mentionHint', h('input', { className: 'qwp-input', value: mentioned, onChange: (e) => setMentioned(e.target.value) }), null)
             : null,
           outcome ? h('div', { className: outcome.ok ? 'qwp-ok' : 'qwp-error' }, outcome.text) : null,
         ),
@@ -293,10 +295,8 @@ dialog.qwp-modal:modal{overscroll-behavior:contain}
 
       const load = useCallback(async () => {
         try {
-          const res = await fetch(ROUTE + 'channels', { headers: { accept: 'application/json' } })
-          const body = await res.json()
-          if (!res.ok || body?.ok !== true) throw new Error(body?.error?.message || `HTTP ${res.status}`)
-          setData(body.value); setFatal(null)
+          setData(await request('channels', { headers: { accept: 'application/json' } }))
+          setFatal(null)
         } catch (error) {
           setFatal(error)
         }

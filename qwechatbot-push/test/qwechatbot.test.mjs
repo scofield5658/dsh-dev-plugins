@@ -48,7 +48,8 @@ test('list_channels returns id, purpose, and the plaintext key', async () => {
 test('save_channel and remove_channel round-trip to the store file', async () => {
   await withFileCore([], async (core) => {
     const tool = buildToolDefinitions(core)[0]
-    await tool.execute({ action: 'save_channel', id: 'daily', purpose: 'daily report', key: 'k-1' })
+    const saved = await tool.execute({ action: 'save_channel', id: 'daily', purpose: 'daily report', key: 'k-1' })
+    assert.deepEqual(saved, { saved: 'daily', key: 'k-1' })
     let r = await tool.execute({ action: 'list_channels' })
     assert.deepEqual(r.channels.map((c) => [c.id, c.key]), [['daily', 'k-1']])
     await tool.execute({ action: 'remove_channel', id: 'daily' })

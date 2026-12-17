@@ -1,5 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { promises as fsp } from 'node:fs'
+import { existsSync, promises as fsp, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import Schema from '@deepseek-ai/schemastery'
@@ -48,6 +47,11 @@ class QwechatbotError extends Error {
 
 const fail = (code, message) => {
   throw new QwechatbotError(code, message)
+}
+
+function requireId(value, field = 'id') {
+  if (typeof value !== 'string' || value === '') fail('bad-request', `${field} is required`)
+  return value
 }
 
 // A channel is { id, purpose, key }. The webhook key is low-risk and stored in plaintext locally.
@@ -109,7 +113,6 @@ async function postWebhook(url, payload, timeoutMs) {
 export class QwechatbotCore {
   constructor(ctx, config = {}, options = {}) {
     this.ctx = ctx
-    this.closed = false
     this.webhookBase = typeof config?.webhookBase === 'string' && config.webhookBase.trim() !== ''
       ? config.webhookBase.trim()
       : DEFAULT_WEBHOOK_BASE
@@ -153,6 +156,10 @@ export class QwechatbotCore {
     return [...this.channels.values()].map((c) => ({ id: c.id, purpose: c.purpose, key: c.key }))
   }
 
+  summary() {
+    return { channels: this.list(), webhookBase: this.webhookBase, timeoutMs: this.timeoutMs }
+  }
+
   get(id) {
     const c = this.channels.get(id)
     if (!c) fail('unknown-channel', `No channel named "${id}". Known: ${[...this.channels.keys()].join(', ') || '(none)'}`)
@@ -166,7 +173,7 @@ export class QwechatbotCore {
       await this.persistChannels(list)
       this.channels.set(next.id, next)
     })
-    return { saved: next.id }
+    return { saved: next.id, key: next.key }
   }
 
   async removeChannel(id) {
@@ -223,28 +230,20 @@ function pushToolDefinition(core) {
     async execute(args) {
       const action = args?.action
       if (action === 'list_channels') {
-        return { channels: core.list(), webhookBase: core.webhookBase, timeoutMs: core.timeoutMs }
+        return core.summary()
       }
-      if (action === 'save_channel') return saveChannelFromAgent(core, args)
+      if (action === 'save_channel') {
+        return core.saveChannel({ id: args?.id, purpose: args?.purpose, key: args?.key })
+      }
       if (action === 'remove_channel') {
-        const id = args?.id
-        if (typeof id !== 'string' || id === '') fail('bad-request', 'id is required')
-        return core.removeChannel(id)
+        return core.removeChannel(requireId(args?.id))
       }
       if (action === 'push') {
-        const id = args?.channel
-        if (typeof id !== 'string' || id === '') fail('bad-request', 'channel is required')
-        return core.push(id, buildPayload(args))
+        return core.push(requireId(args?.channel, 'channel'), buildPayload(args))
       }
       fail('bad-request', `Unknown action "${action}"`)
     },
   }
-}
-
-async function saveChannelFromAgent(core, args) {
-  const next = normalizeChannel({ id: args?.id, purpose: args?.purpose, key: args?.key })
-  await core.saveChannel(next)
-  return { saved: next.id, key: next.key }
 }
 
 function jsonRender(_args, value) {
@@ -292,7 +291,7 @@ function registerHttp(ctx, core) {
         const pathname = new URL(String(req.url), 'http://localhost').pathname
         const op = pathname === ROUTE_PREFIX ? '' : pathname.slice(ROUTE_PREFIX.length + 1).replace(/^\/+|\/+$/g, '')
         if (op === 'channels' && req.method === 'GET') {
-          reply(200, { ok: true, value: { channels: core.list(), webhookBase: core.webhookBase, timeoutMs: core.timeoutMs } })
+          reply(200, { ok: true, value: core.summary() })
           return
         }
         if (req.method !== 'POST') { reply(405, { ok: false, error: { code: 'method-not-allowed', message: 'POST required' } }); return }
@@ -318,18 +317,13 @@ function registerHttp(ctx, core) {
 async function dispatchPanelOp(core, op, p) {
   switch (op) {
     case 'save-channel': {
-      const next = normalizeChannel(p?.channel)
-      await core.saveChannel(next)
-      return { saved: next.id, key: next.key }
+      return core.saveChannel(p?.channel)
     }
     case 'remove-channel': {
-      const id = p?.id
-      if (typeof id !== 'string' || id === '') fail('bad-request', 'id is required')
-      return core.removeChannel(id)
+      return core.removeChannel(requireId(p?.id))
     }
     case 'test-push': {
-      const id = p?.id
-      if (typeof id !== 'string' || id === '') fail('bad-request', 'id is required')
+      const id = requireId(p?.id)
       const payload = buildPayload({
         msgtype: p?.msgtype,
         content: p?.content,
@@ -355,5 +349,4 @@ export function apply(ctx, config) {
   // Cold boot has no start order. ctx.get here can miss webServer/tools and leave routes unregistered.
   ctx.inject(['webServer'], (injected) => registerHttp(injected, core))
   ctx.inject(['tools'], (injected) => registerTools(injected, core))
-  ctx.effect(() => () => { core.closed = true }, 'qwechatbot-push: close')
 }
