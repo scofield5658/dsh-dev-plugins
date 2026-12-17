@@ -113,6 +113,55 @@ test('apply registers the squad_config tool', () => {
   const definition = registered.find((one) => one.name === 'squad_config')
   assert.ok(definition, 'squad_config tool is registered')
   assert.deepEqual(definition.parameters.required, ['action'])
+  assert.deepEqual(definition.output.schema, { type: 'object' }, 'DSH 0.3 requires a tool output contract')
+  assert.equal(typeof definition.output.render, 'function')
+})
+
+test('readModel uses the current projection API and session lookup', async () => {
+  const session = { id: 's1' }
+  const subjects = []
+  const ctx = {
+    get(name) {
+      if (name === 'agents') return { get: (id) => id === 's1' ? { id, session: { id: 'stale' } } : undefined }
+      if (name === 'sessions') return { get: (id) => id === 's1' ? session : undefined }
+      if (name === 'sessionProjections') {
+        return {
+          getProjections(subject) {
+            subjects.push(subject)
+            return {
+              values: {
+                modelSelection: {
+                  pending: { provider: 'p', model: 'm1' },
+                  lastUsed: { provider: 'p', model: 'm0' },
+                },
+              },
+            }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  assert.equal(await __test.readModel(ctx, 's1'), 'p/m1')
+  assert.equal(subjects[0], session, 'the live session comes from ctx.sessions when available')
+})
+
+test('readModel still works with the snapshot API on older DSH releases', async () => {
+  const ctx = {
+    get(name) {
+      if (name === 'agents') return { get: (id) => id === 's1' ? { id } : undefined }
+      if (name === 'sessionProjections') {
+        return {
+          snapshot(subject) {
+            assert.deepEqual(subject, { id: 's1' })
+            return { values: { modelSelection: { next: { provider: 'p', model: 'legacy' } } } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  assert.equal(await __test.readModel(ctx, 's1'), 'p/legacy')
 })
 
 test('squad_config tool keeps the per-plugin config in sync', async () => {

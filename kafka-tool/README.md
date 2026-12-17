@@ -79,7 +79,9 @@ pnpm build   # 重新生成 client.js
 pnpm test    # pretest 先检查 client.js 是否与 src 一致，过期则失败，再跑测试
 ```
 
-改界面请改 `src/client.js`，不要手改 `client.js`；改完运行 `pnpm build`，把源码和产物一起提交。`test/panels.render.test.mjs` 用真实 React 18 静态渲染产物，并校验产物只 require 宿主模块表里的名字。
+改界面请改 `src/client.js`，不要手改 `client.js`；改完运行 `pnpm build`，把源码和产物一起提交。`test/panels.render.test.mjs` 用真实 React 19 静态渲染产物，并校验产物只 require 宿主模块表里的名字。
+
+DSH 0.3 的客户端使用 React 19；`@guozhi5658/srp-table` 最新的 peer 范围仍只写到 React 18。这里在 `pnpm-workspace.yaml` 的 `peerDependencyRules.allowedVersions` 中放行该依赖的 React 19，并由 React 19 的真实渲染测试覆盖。
 
 ## 开发约定：冷启动陷阱
 

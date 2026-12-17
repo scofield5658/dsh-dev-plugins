@@ -1,0 +1,3 @@
+peerDependencyRules:
+  allowedVersions:
+    '@guozhi5658/srp-table>react': '19'

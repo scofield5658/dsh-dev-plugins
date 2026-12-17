@@ -100,13 +100,19 @@ function optional(ctx, name) {
  *  projection; returns "provider/model" or null when unavailable. */
 async function readModel(ctx, sessionId) {
   const projections = optional(ctx, 'sessionProjections')
-  if (!projections || typeof projections.snapshot !== 'function') return null
+  if (!projections) return null
   const agents = optional(ctx, 'agents')
   const agent = agents && await read(() => agents.get(sessionId))
   if (!agent) return null
-  const snap = await read(() => projections.snapshot(agent.session ?? agent))
+  const sessions = optional(ctx, 'sessions')
+  const session = (sessions && await read(() => sessions.get(sessionId))) ?? agent.session ?? agent
+  const snap = await read(() => {
+    if (typeof projections.getProjections === 'function') return projections.getProjections(session)
+    if (typeof projections.snapshot === 'function') return projections.snapshot(session)
+    return null
+  })
   const sel = snap?.values?.modelSelection
-  const cur = sel?.next ?? sel?.lastUsed
+  const cur = sel?.pending ?? sel?.lastUsed ?? sel?.next
   return cur?.provider && cur?.model ? `${cur.provider}/${cur.model}` : null
 }
 
@@ -123,7 +129,8 @@ async function buildSquadView(ctx, config, workspace, sessionId, savedConfig, pr
   const titles = optional(ctx, 'sessionTitle')
   const teams = optional(ctx, 'agentTeams')
   const subagents = optional(ctx, 'subagents')
-  const session = agent.session
+  const sessions = optional(ctx, 'sessions')
+  const session = (sessions && await read(() => sessions.get(sessionId))) ?? agent.session
 
   const [presetId, titleSnapshot, teamEnabled, descendants] = await Promise.all([
     presets ? read(() => presets.presetForSession(session)) : null,
@@ -631,15 +638,15 @@ function readJsonBody(req) {
 
 function registerHttp(ctx, service, resolvedConfig) {
   const webServer = ctx.get('webServer')
-  const connection = ctx.get('connection')
   if (!webServer || typeof webServer.register !== 'function') return
   ctx.effect(() => webServer.register({
     kind: 'prefix',
     path: ROUTE_PREFIX,
+    // DSH's webServer authenticates routes by default (auth: 'required').
+    // The old connection.requestRejection() helper no longer exists.
+    auth: 'required',
     handler: async (req, res) => {
       try {
-        const status = connection?.requestRejection?.(req)
-        if (status !== undefined) { res.statusCode = status; res.end(); return }
         const pathname = new URL(String(req.url), 'http://localhost').pathname
         if (req.method === 'GET' && (pathname === ROUTE_PREFIX || pathname === `${ROUTE_PREFIX}/snapshot`)) {
           const source = new URL(String(req.url), 'http://localhost').searchParams.get('source')
@@ -763,6 +770,10 @@ export function apply(ctx, config) {
         },
         required: ['action'],
       },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
       execute: async (args) => {
         const action = args?.action
         if (action === 'get') {
@@ -800,6 +811,7 @@ export const __test = {
   normalizeConfig,
   loadConfig,
   saveConfig,
+  readModel,
   dshHome,
   pluginDataDir,
   configPathOf,

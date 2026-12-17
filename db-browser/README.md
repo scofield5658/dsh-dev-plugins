@@ -136,7 +136,9 @@ pnpm build   # 重新生成 client.js
 pnpm test    # pretest 先检查 client.js 是否与 src 一致，过期则失败，再跑测试
 ```
 
-改界面请改 `src/client.js`，不要手改 `client.js`；改完运行 `pnpm build`，把源码和产物一起提交。`test/panels.render.test.mjs` 用真实 React 18 做一次静态渲染，校验产物结构（`data-group` / 两个 `data-panel` / `data-separator`）以及产物只 require 宿主模块表里的名字。
+改界面请改 `src/client.js`，不要手改 `client.js`；改完运行 `pnpm build`，把源码和产物一起提交。`test/panels.render.test.mjs` 用真实 React 19 做一次静态渲染，校验产物结构（`data-group` / 两个 `data-panel` / `data-separator`）以及产物只 require 宿主模块表里的名字。
+
+DSH 0.3 的客户端使用 React 19；`@guozhi5658/srp-table` 最新的 peer 范围仍只写到 React 18。这里在 `pnpm-workspace.yaml` 的 `peerDependencyRules.allowedVersions` 中放行该依赖的 React 19，并由 React 19 的真实渲染测试覆盖。
 
 ## 开发约定：冷启动陷阱（改动前必读）
 
@@ -157,11 +159,13 @@ pnpm test    # pretest 先检查 client.js 是否与 src 一致，过期则失�
 **禁止在 `apply()` 里一次性 `ctx.get('webServer')` 后就用**：冷启动时未声明依赖的行之间没有启动顺序保证，服务可能还没发布，一次性获取静默失败后路由/工具永远不会注册（面板 HTTP 404）。正确写法：
 
 ```js
-ctx.inject(['webServer', 'connection'], (ctx) => registerHttp(ctx, core))
+ctx.inject(['webServer'], (ctx) => registerHttp(ctx, core))
 ctx.inject(['tools'], (ctx) => registerTools(ctx, core))
 ```
 
 `ctx.inject` 会在依赖发布后运行回调，并在服务重载时先销毁再重跑（我们的 `ctx.effect` 注册随之自动清理）。防护：`test/apply.test.mjs` 固定了"服务未就绪时不得注册任何路由/工具"的延迟注册契约。
+
+HTTP 路由保留 WebServer 默认的 `auth: 'required'` 鉴权，不再调用 DSH 0.3.0 已移除的 `connection.requestRejection()`。
 
 **凡是改动这两处路径的代码，必须：(a) 跑通对应测试；(b) 做一次完整的 DSH 重启冒烟**，确认启动无报错、面板可用后再交付。
 

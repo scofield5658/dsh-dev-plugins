@@ -1355,23 +1355,12 @@ function readBody(req, cap = 1024 * 1024) {
 
 function registerHttp(ctx, core) {
   const webServer = ctx.get('webServer')
-  const connection = ctx.get('connection')
-  const rejected = (req, res) => {
-    if (!connection?.requestRejection) {
-      // No connection service means we cannot authenticate. Fail closed.
-      res.statusCode = 403
-      res.end()
-      return true
-    }
-    const status = connection.requestRejection(req)
-    if (status === undefined) return false
-    res.statusCode = status
-    res.end()
-    return true
-  }
   ctx.effect(() => webServer.register({
     kind: 'prefix',
     path: ROUTE_PREFIX,
+    // DSH's webServer authenticates routes by default (auth: 'required').
+    // The old connection.requestRejection() helper no longer exists.
+    auth: 'required',
     handler: async (req, res) => {
       const reply = (status, body) => {
         try {
@@ -1381,7 +1370,6 @@ function registerHttp(ctx, core) {
         }
       }
       try {
-        if (rejected(req, res)) return
         const pathname = new URL(String(req.url), 'http://localhost').pathname
         const op = pathname === ROUTE_PREFIX ? '' : pathname.slice(ROUTE_PREFIX.length + 1).replace(/^\/+|\/+$/g, '')
         if (op === 'connections' && req.method === 'GET') {
@@ -1605,7 +1593,7 @@ export function apply(ctx, config) {
   const resolved = Config(config ?? {})
   const core = new DbCore(ctx, resolved, { connectionsFile: connectionsPath() })
   // Cold boot has no start order. ctx.get here can miss webServer/tools and leave routes unregistered.
-  ctx.inject(['webServer', 'connection'], (injected) => registerHttp(injected, core))
+  ctx.inject(['webServer'], (injected) => registerHttp(injected, core))
   ctx.inject(['tools'], (injected) => registerTools(injected, core))
   ctx.effect(() => async () => {
     core.closed = true

@@ -22,9 +22,8 @@ function harness() {
       return () => { registered.disposed += 1; registered.routes.splice(registered.routes.indexOf(route), 1) }
     },
   }
-  const connection = { requestRejection: () => 401 }
   const tools = { register: (def) => { registered.tools.push(def.name); return () => {} } }
-  return { ctx, services, injectCalls, effectDisposers, registered, webServer, connection, tools }
+  return { ctx, services, injectCalls, effectDisposers, registered, webServer, tools }
 }
 
 test('apply defers route and tool registration until services are published', () => {
@@ -36,19 +35,19 @@ test('apply defers route and tool registration until services are published', ()
   assert.equal(h.registered.tools.length, 0, 'no tools may be registered before the tools service exists')
   assert.deepEqual(
     h.injectCalls.map((c) => c.deps),
-    [['webServer', 'connection'], ['tools']],
+    [['webServer'], ['tools']],
     'registration must be deferred through ctx.inject',
   )
 
   // The runtime fires the inject callbacks once the services appear.
   h.services.set('webServer', h.webServer)
-  h.services.set('connection', h.connection)
   h.services.set('tools', h.tools)
   for (const call of h.injectCalls) call.callback(h.ctx)
 
   assert.equal(h.registered.routes.length, 1)
   assert.equal(h.registered.routes[0].kind, 'prefix')
   assert.equal(h.registered.routes[0].path, '/db-browser')
+  assert.equal(h.registered.routes[0].auth, 'required')
   assert.deepEqual(h.registered.tools.sort(), ['db_browser', 'redis_browser'])
 
   // Disposal path: effects unregister the route so a service reload can re-add it.
@@ -71,7 +70,6 @@ test('unloading closes sessions inside the plugin and does not throw', async () 
   const h = harness()
   apply(h.ctx, {})
   h.services.set('webServer', h.webServer)
-  h.services.set('connection', h.connection)
   h.services.set('tools', h.tools)
   for (const call of h.injectCalls) call.callback(h.ctx)
   const coreEffect = h.effectDisposers.find((fn) => fn.constructor.name === 'AsyncFunction' || String(fn).includes('core.closed'))
@@ -82,7 +80,6 @@ test('unloading closes sessions inside the plugin and does not throw', async () 
 test('apply works when services are already present at apply time (hot reload)', () => {
   const h = harness()
   h.services.set('webServer', h.webServer)
-  h.services.set('connection', h.connection)
   h.services.set('tools', h.tools)
   apply(h.ctx, {})
   // Still inject-driven; firing the callbacks registers everything.

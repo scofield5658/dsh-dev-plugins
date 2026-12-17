@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { QwechatbotCore, buildToolDefinitions, buildPayload } from '../index.js'
+import { QwechatbotCore, buildToolDefinitions, buildPayload, apply } from '../index.js'
 
 const stubCtx = () => ({ get: () => undefined })
 
@@ -123,5 +123,46 @@ test('push surfaces WeChat Work errcode errors', async () => {
     )
   } finally {
     globalThis.fetch = originalFetch
+  }
+})
+
+test('apply registers a required-auth route and tool after the DSH services appear', async () => {
+  const previous = process.env.DSH_HOME
+  const dir = await mkdtemp(path.join(tmpdir(), 'qwp-apply-'))
+  process.env.DSH_HOME = dir
+  try {
+    const services = new Map()
+    const injectCalls = []
+    const disposers = []
+    const ctx = {
+      get: (name) => services.get(name),
+      effect: (fn) => { const dispose = fn(); disposers.push(dispose); return dispose },
+      inject: (deps, callback) => { injectCalls.push({ deps, callback }); return {} },
+    }
+    const routes = []
+    const tools = []
+    apply(ctx, {})
+    assert.deepEqual(injectCalls.map((call) => call.deps), [['webServer'], ['tools']])
+    assert.equal(routes.length, 0)
+    assert.equal(tools.length, 0)
+
+    services.set('webServer', {
+      register: (route) => { routes.push(route); return () => {} },
+    })
+    services.set('tools', {
+      register: (definition) => { tools.push(definition); return () => {} },
+    })
+    for (const call of injectCalls) call.callback(ctx)
+
+    assert.equal(routes.length, 1)
+    assert.equal(routes[0].kind, 'prefix')
+    assert.equal(routes[0].auth, 'required')
+    assert.deepEqual(tools.map((tool) => tool.name), ['qwechatbot_push'])
+    assert.equal(typeof tools[0].output.render, 'function')
+    for (const dispose of disposers) if (typeof dispose === 'function') dispose()
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(dir, { recursive: true, force: true })
   }
 })
