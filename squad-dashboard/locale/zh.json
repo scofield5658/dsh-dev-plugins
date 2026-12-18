@@ -26,9 +26,11 @@
   "status.unsupported": "不支持",
   "status.unavailable": "不可用",
   "task.pending": "待办",
+  "task.backlog": "待规划",
+  "task.todo": "待办",
   "task.in_progress": "进行中",
   "task.completed": "已完成",
-  "task.blocked": "阻塞",
+  "task.blocked": "已阻塞",
   "task.ready": "可开始",
   "board.title": "任务看板",
   "board.remoteTitle": "Multica 任务列表",
@@ -80,5 +82,5 @@
   "task.col.initiator": "发起人",
   "task.col.created": "创建时间",
   "task.col.status": "状态",
-  "task.review": "评审中"
+  "task.review": "审核中"
 }

@@ -34,11 +34,13 @@ window.__ModuleLoader__.load({
       'status.unsupported': 'Unsupported',
       'status.unavailable': 'Unavailable',
       'task.pending': 'Pending',
-      'task.in_progress': 'In progress',
+      'task.backlog': 'Backlog',
+      'task.todo': 'Todo',
+      'task.in_progress': 'In Progress',
       'task.completed': 'Done',
       'task.blocked': 'Blocked',
       'task.cancelled': 'Cancelled',
-      'task.review': 'In review',
+      'task.review': 'In Review',
       'task.ready': 'Ready',
       'task.col.id': 'ID',
       'task.col.subject': 'Task',
@@ -114,11 +116,13 @@ window.__ModuleLoader__.load({
       'status.unsupported': '不支持',
       'status.unavailable': '不可用',
       'task.pending': '待办',
+      'task.backlog': '待规划',
+      'task.todo': '待办',
       'task.in_progress': '进行中',
       'task.completed': '已完成',
-      'task.blocked': '阻塞',
+      'task.blocked': '已阻塞',
       'task.cancelled': '已取消',
-      'task.review': '评审中',
+      'task.review': '审核中',
       'task.ready': '可开始',
       'task.col.id': '编号',
       'task.col.subject': '任务',
@@ -233,10 +237,22 @@ window.__ModuleLoader__.load({
       return { key: `task.${task.status}`, tone: task.status }
     }
 
-    function currentWork(member, tasks) {
-      const owned = (tasks ?? []).find((task) => task && task.ownerName && task.ownerName === member.name && task.status !== 'completed' && task.subject)
-      if (owned) return owned.subject
-      return member.work || null
+    function issueKey(task) {
+      const key = task?.issueIdentifier || task?.identifier
+      return typeof key === 'string' && key.includes('-') ? key : ''
+    }
+
+    function currentTask(member, tasks) {
+      const rows = []
+      if (Array.isArray(member?.tasks)) rows.push(...member.tasks)
+      if (Array.isArray(tasks)) rows.push(...tasks)
+      const owned = rows.find((task) => issueKey(task) && task.subject && task.ownerName && task.ownerName === member?.name)
+      if (owned) return owned
+      if (member?.work) {
+        const named = rows.find((task) => issueKey(task) && task.subject === member.work)
+        if (named) return named
+      }
+      return null
     }
 
     function sessionForTask(squad, task) {
@@ -254,7 +270,7 @@ window.__ModuleLoader__.load({
       pending: 'warn', todo: 'warn', backlog: 'warn', review: 'warn', in_review: 'warn',
     }
     const TASK_STATUS_KEY = {
-      backlog: 'task.pending', todo: 'task.pending', pending: 'task.pending',
+      backlog: 'task.backlog', todo: 'task.todo', pending: 'task.pending',
       in_progress: 'task.in_progress', started: 'task.in_progress',
       blocked: 'task.blocked',
       completed: 'task.completed', done: 'task.completed', closed: 'task.completed',
@@ -316,19 +332,31 @@ window.__ModuleLoader__.load({
     }
 
     function MemberRow(props) {
-      const { member, tasks, t, onOpen, href } = props
+      const { member, tasks, t, onOpen, squad } = props
       const meta = statusMeta(member)
-      const work = currentWork(member, tasks)
+      const task = currentTask(member, tasks)
+      const key = issueKey(task)
+      const work = task?.subject || (member?.work && member.work !== 'leader' ? member.work : null)
+      const issueHref = key ? remoteLink(squad, `issues/${encodeURIComponent(key)}`) : null
       const statusText = t(meta.key)
       const model = shortModel(member.model)
+      const workNode = issueHref
+        ? h('button', {
+            type: 'button',
+            className: 'sd-work sd-work-link',
+            onClick: (event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              onOpen(null, issueHref)
+            },
+          }, work)
+        : h('span', { className: work ? 'sd-work' : 'sd-work sd-work-empty' }, work || t('member.noWork'))
       return h('li', null,
-        h('button', {
-          type: 'button',
-          className: `sd-member sd-member-${meta.tone}`,
-          onClick: () => onOpen(member.sessionId, href),
+        h('div', {
+          className: `sd-member sd-member-${meta.tone} sd-member-static`,
           title: member.model || undefined,
         },
-          h('span', { className: work ? 'sd-work' : 'sd-work sd-work-empty' }, work || t('member.noWork')),
+          workNode,
           h('span', { className: 'sd-member-meta' },
             h('span', { className: 'sd-member-id' },
               (member.role === 'leader' || member.isLeader === true) ? h(Crown, { t }) : null,
@@ -489,7 +517,10 @@ window.__ModuleLoader__.load({
       const running = squad.members.filter((member) => member.activity === 'running').length
       const leaderTitle = squad.title || squad.rootSessionId
       const kindClass = String(squad.kind ?? '').replace(/[^A-Za-z0-9_-]/g, '')
-      const openMember = (sessionId) => onOpen(sessionId || squad.rootSessionId)
+      const openMember = (sessionId) => {
+        if (!sessionId) return
+        onOpen(sessionId)
+      }
       return h('article', { className: `sd-card${running > 0 ? ' sd-card-live' : ''}`, 'aria-labelledby': headingId },
         h('header', { className: 'sd-card-head' },
           h('div', { className: 'sd-card-id' },
@@ -514,9 +545,9 @@ window.__ModuleLoader__.load({
                 key: member.path || member.sessionId || member.name,
                 member,
                 tasks: member.tasks ?? squad.tasks,
+                squad,
                 t,
-                href: remoteLink(squad, `agents/${member.sessionId}`),
-                onOpen: openMember,
+                onOpen,
               })))
           : null,
         squad.tasks.length > 0
@@ -1252,6 +1283,7 @@ window.__ModuleLoader__.load({
 .sd-card-id { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .sd-card-heading { min-width: 0; font: inherit; font-weight: 600; }
 .sd-card-name {
+  width: fit-content;
   max-width: 100%;
   min-block-size: 24px;
   border: 0;
@@ -1301,12 +1333,27 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-base, Canvas);
   color: var(--dsw-alias-label-primary, CanvasText);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   font: inherit;
   transition: background-color 150ms ease-out, border-color 150ms ease-out;
 }
 .sd-member:hover { background: var(--dsw-alias-bg-layer-2, Canvas); }
 .sd-member:active { border-color: var(--dsw-alias-brand-primary, ButtonBorder); }
+.sd-member-static { cursor: default; }
+.sd-member-static:hover { background: var(--dsw-alias-bg-base, Canvas); }
+.sd-member-static:active { border-color: var(--dsw-alias-border-l1, ButtonBorder); }
+.sd-work-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.sd-work-link:hover { text-decoration: underline; }
 .sd-work {
   font-size: 13px;
   font-weight: 600;

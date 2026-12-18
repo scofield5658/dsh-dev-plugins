@@ -26,7 +26,9 @@
   "status.unsupported": "Unsupported",
   "status.unavailable": "Unavailable",
   "task.pending": "Pending",
-  "task.in_progress": "In progress",
+  "task.backlog": "Backlog",
+  "task.todo": "Todo",
+  "task.in_progress": "In Progress",
   "task.completed": "Done",
   "task.blocked": "Blocked",
   "task.ready": "Ready",
@@ -80,5 +82,5 @@
   "task.col.initiator": "Initiator",
   "task.col.created": "Created",
   "task.col.status": "Status",
-  "task.review": "In review"
+  "task.review": "In Review"
 }
